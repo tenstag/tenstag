@@ -206,6 +206,15 @@ impl Library {
         })
     }
 
+    /// The entries (that [`Library::only`]'s rule keeps) stored together with `entry` ([`Entry::stored_with`]): the
+    /// other GGUF files of its folder or snapshot, or the model and the projector its store names for it. Where they
+    /// are, not whether they fit: a program that needs to know reads the files.
+    ///
+    /// SPEC tenstag specs/listing.md LST-026 (MUST).
+    pub fn stored_with(&mut self, entry: &Entry) -> Vec<Entry> {
+        self.entries().iter().filter(|e| entry.stored_with.contains(&e.id)).cloned().collect()
+    }
+
     /// Forgets what was found, so that the next call scans again (after a program adds or removes a model).
     pub fn rescan(&mut self) {
         self.entries = None;
@@ -727,6 +736,28 @@ mod tests {
         assert_eq!(file(&format!("Org/M-GGUF@{loose}")).as_deref(), Some("M-Q4_0.gguf"));
         // Without main, the first other ref (llama.cpp).
         assert_eq!(file("Org/N-GGUF").as_deref(), Some("N-Q8_0.gguf"));
+    }
+
+    #[test]
+    fn a_projector_is_an_entry_stored_with_its_model_and_a_program_decides() {
+        let root = test_dir("projectors");
+        write(&root.join("models/vision/V-Q8_0.gguf"), b"a model");
+        write(&root.join("models/vision/mmproj-V-F16.gguf"), b"a projector");
+        let mut lib = library(&root, "");
+        let ids = |found: Vec<Entry>| found.into_iter().map(|e| e.id).collect::<Vec<_>>();
+        assert_eq!(ids(lib.entries().to_vec()), ["vision/V-Q8_0", "vision/mmproj-V-F16"], "LST-024");
+        assert!(matches!(lib.resolve("vision"), Err(Error::Ambiguous { .. })), "both are found until the program says");
+        let model = lib.resolve("vision/V-Q8_0").unwrap();
+        let projector = lib.stored_with(&model).pop().unwrap();
+        assert_eq!(projector.id, "vision/mmproj-V-F16");
+        assert_eq!(projector.role, None, "a folder of your own keeps no record of what a file is for");
+
+        // The program reads the file, tags what it found, and works with models only.
+        lib.tag(&projector, "projector=clip").unwrap();
+        assert!(!lib.tags(&model).unwrap().has("projector"));
+        let tagged: std::collections::HashSet<String> = ids(lib.tagged("projector").unwrap()).into_iter().collect();
+        lib.only(move |e| !tagged.contains(&e.id));
+        assert_eq!(lib.resolve("vision").unwrap().id, "vision/V-Q8_0");
     }
 
     #[test]

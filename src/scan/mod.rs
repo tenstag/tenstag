@@ -15,7 +15,9 @@
 //!   Kind::Ollama      manifests-v2/, manifests/, blobs/  (ollama.rs, specs/stores/ollama.md)
 //! ```
 //!
-//! Spec: tenstag specs/listing.md LST-001 to LST-019 (each store file cites its store document too).
+//! Spec: tenstag specs/listing.md LST-001 to LST-019 and LST-024 to LST-026 (each store file cites its store document
+//! too). LST-024: a file's name never decides whether it is listed; a projector is an entry like any GGUF file. LST-025:
+//! [`Entry::role`], only from a store's own records. LST-026: [`Entry::stored_with`].
 //!
 //! The same file reached twice (two locations, or a link) is one entry, under its first id. Nothing is opened for
 //! writing. What a model *is* (its architecture, its size) is for the programs that read models to record
@@ -34,7 +36,7 @@ pub(crate) mod single;
 
 use std::path::{Path, PathBuf};
 
-use crate::files::{GgufName, is_gguf_model};
+use crate::files::GgufName;
 use crate::locations::{Kind, Location};
 
 /// What a model is stored as. More formats may be added in a minor version, so a `match` needs a `_` arm.
@@ -104,6 +106,59 @@ pub struct Entry {
     pub parts: Vec<PathBuf>,
     /// What the entry is when [`Entry::format`] is [`Format::Other`]; empty otherwise.
     pub note: String,
+    /// What the store's own records say the file is for (a projector, a draft model); `None` when they say nothing,
+    /// which is most stores. Never worked out from a file name: what a file is, a program works out from the file.
+    ///
+    /// SPEC tenstag specs/listing.md LST-025 (MUST).
+    pub role: Option<Role>,
+    /// The ids of the other entries its store keeps together with it, in listing order: the GGUF files of one folder or
+    /// snapshot, a model and the projector its store names for it. A fact about where files are, not that they fit
+    /// ([`Library::stored_with`](crate::Library::stored_with) gives the entries).
+    ///
+    /// SPEC tenstag specs/listing.md LST-026 (MUST).
+    pub stored_with: Vec<String>,
+    /// While scanning: the groups of entries kept together that it belongs to (LST-026). Empty afterwards.
+    pub(crate) groups: Vec<String>,
+}
+
+/// What a store's own records say a file is for ([`Entry::role`]). More may be added in a minor version, so a
+/// `match` needs a `_` arm.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum Role {
+    /// A model's projector: the vision part a model that takes pictures needs.
+    Projector,
+    /// A draft model, for a model's speculative decoding.
+    Draft,
+}
+
+impl Role {
+    /// Its name in the specification, `projector` or `draft`, which also ends the entry's id (`<model id>/projector`).
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Role::Projector => "projector",
+            Role::Draft => "draft",
+        }
+    }
+}
+
+impl std::fmt::Display for Role {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+/// SPEC tenstag specs/listing.md LST-025 (MUST): an entry for a file a store's records name for `model` in `role`:
+/// id `<model id>/<role>` (`-2`, `-3` after it for a second and third), quant from its file name, bytes its size,
+/// kept together with the model.
+pub(crate) fn role_entry(model: &Entry, role: Role, index: usize, path: PathBuf) -> Entry {
+    let suffix = if index == 0 { String::new() } else { format!("-{}", index + 1) };
+    let mut entry = new_entry(format!("{}/{}{suffix}", model.id, role.as_str()), path.clone(), Format::Gguf);
+    entry.quant = GgufName::parse(&file_name(&path)).map(|n| n.tag).unwrap_or_default();
+    entry.bytes = size(&path);
+    entry.role = Some(role);
+    entry.groups = model.groups.clone();
+    entry
 }
 
 /// Every model in `locations`, in their order. A file a location holds that an earlier location already gave (the
@@ -111,8 +166,11 @@ pub struct Entry {
 /// may give one file several names (Ollama's aliases).
 pub fn scan(locations: &[Location]) -> Vec<Entry> {
     let mut entries: Vec<Entry> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for location in locations.iter().filter(|l| l.path.is_dir()) {
+    // Each file kept (links resolved), and the index of its entry.
+    let mut seen: std::collections::HashMap<PathBuf, usize> = std::collections::HashMap::new();
+    // The entries of each group kept together, by location and group (LST-026).
+    let mut groups: std::collections::BTreeMap<(usize, String), Vec<usize>> = std::collections::BTreeMap::new();
+    for (number, location) in locations.iter().filter(|l| l.path.is_dir()).enumerate() {
         let mut found = Vec::new();
         match location.kind {
             Kind::Directory => Walk::new(location).dir(&location.path, 0, &mut found),
@@ -125,10 +183,28 @@ pub fn scan(locations: &[Location]) -> Vec<Entry> {
             Kind::RamaLama => ramalama::scan(&location.path, &mut found),
         }
         let key = |e: &Entry| std::fs::canonicalize(&e.path).unwrap_or_else(|_| e.path.clone());
-        found.retain(|e| e.format == Format::Other || !seen.contains(&key(e)));
-        seen.extend(found.iter().filter(|e| e.format != Format::Other).map(key));
+        let keep: Vec<bool> = found.iter().map(|e| e.format == Format::Other || !seen.contains_key(&key(e))).collect();
+        // SPEC tenstag specs/listing.md LST-026 (MUST): an entry left out counts as the entry kept for its file.
+        let mut next = entries.len();
+        for (entry, &kept) in found.iter().zip(&keep) {
+            let index = if kept {
+                next += 1;
+                next - 1
+            } else {
+                seen[&key(entry)]
+            };
+            if kept && entry.format != Format::Other {
+                seen.entry(key(entry)).or_insert(index);
+            }
+            for group in &entry.groups {
+                groups.entry((number, group.clone())).or_default().push(index);
+            }
+        }
+        let mut keep = keep.into_iter();
+        found.retain(|_| keep.next().unwrap_or(false));
         for mut entry in found {
             entry.location = location.path.clone();
+            entry.groups.clear();
             // Two locations can hold different models under the same relative name: the later one's id says
             // where it is.
             if entries.iter().any(|e| e.id.eq_ignore_ascii_case(&entry.id)) {
@@ -136,6 +212,16 @@ pub fn scan(locations: &[Location]) -> Vec<Entry> {
             }
             entries.push(entry);
         }
+    }
+    let mut with: Vec<std::collections::BTreeSet<usize>> = vec![Default::default(); entries.len()];
+    for members in groups.values() {
+        for &a in members {
+            with[a].extend(members.iter().copied().filter(|&b| b != a));
+        }
+    }
+    let ids: Vec<String> = entries.iter().map(|e| e.id.clone()).collect();
+    for (entry, others) in entries.iter_mut().zip(with) {
+        entry.stored_with = others.into_iter().map(|i| ids[i].clone()).collect();
     }
     entries
 }
@@ -263,6 +349,9 @@ pub(crate) fn new_entry(id: String, path: PathBuf, format: Format) -> Entry {
         hub: None,
         parts: Vec::new(),
         note: String::new(),
+        role: None,
+        stored_with: Vec::new(),
+        groups: Vec::new(),
     }
 }
 
@@ -280,7 +369,8 @@ fn file_name(path: &Path) -> String {
 /// The entries of a GGUF file that is the first part of its model, `None` for any other file.
 fn gguf_entry(id: String, path: &Path) -> Option<Entry> {
     let file = file_name(path);
-    let gguf = GgufName::parse(&file).filter(|n| n.index == 1 && is_gguf_model(&file))?;
+    // SPEC tenstag specs/listing.md LST-024 (MUST): whatever its name says.
+    let gguf = GgufName::parse(&file).filter(|n| n.index == 1)?;
     let mut entry = new_entry(id, path.to_path_buf(), Format::Gguf);
     (entry.quant, entry.bytes) = (gguf.tag, gguf_bytes(path));
     (entry.bytes > 0).then_some(entry)
@@ -333,7 +423,10 @@ impl<'a> Walk<'a> {
         let Ok(read) = std::fs::read_dir(dir) else { return };
         let mut paths: Vec<PathBuf> = read.filter_map(|e| e.ok().map(|e| e.path())).collect();
         paths.sort();
-        let named = llama_cpp::manifest_names(dir);
+        let manifests = llama_cpp::manifest_names(dir);
+        // SPEC tenstag specs/listing.md LST-026 (MUST): a folder's GGUF entries are kept together, and the files a
+        // llama.cpp manifest names only with each other.
+        let folder_group = format!("folder:{}", dir.display());
         for path in paths {
             let file = file_name(&path);
             if file.starts_with('.') {
@@ -345,11 +438,23 @@ impl<'a> Walk<'a> {
                 }
             } else {
                 if file.ends_with(".gguf") {
-                    let id = named
-                        .get(&file)
-                        .cloned()
-                        .unwrap_or_else(|| relative(root, &path).trim_end_matches(".gguf").to_string());
-                    found.extend(gguf_entry(id, &path));
+                    if let Some(named) = manifests.projectors.get(&file) {
+                        // SPEC tenstag specs/listing.md LST-025 (MUST): the projector a manifest names, named by the
+                        // first manifest naming it, kept together with every model naming it.
+                        let model = new_entry(named[0].0.clone(), path.clone(), Format::Gguf);
+                        let mut entry = role_entry(&model, Role::Projector, 0, path.clone());
+                        entry.groups = named.iter().map(|(_, manifest)| format!("manifest:{manifest}")).collect();
+                        found.push(entry);
+                        continue;
+                    }
+                    let (id, group) = match manifests.models.get(&file) {
+                        Some((id, manifest)) => (id.clone(), format!("manifest:{manifest}")),
+                        None => (relative(root, &path).trim_end_matches(".gguf").to_string(), folder_group.clone()),
+                    };
+                    if let Some(mut entry) = gguf_entry(id, &path) {
+                        entry.groups = vec![group];
+                        found.push(entry);
+                    }
                 } else if let Some(format) = single::format_of(&file, false) {
                     // DECISION (the user's, 2026-11-23): a loose file whose name only says weights is listed from
                     // `min_size` up (DEFAULT_MIN_SIZE, 1 MiB); a split set's parts after the first are not listed.
@@ -595,8 +700,15 @@ pub(crate) mod tests {
         let ids: Vec<(&str, u64)> = entries.iter().map(|e| (e.id.as_str(), e.bytes)).collect();
         assert_eq!(
             ids,
-            [("Org/Model-GGUF:Q8_0", 4), ("dirs/tiny", 4), ("plain/m-Q8_0", 5), ("plain/s-Q4_K_M-00001-of-00002", 5)]
+            [
+                ("Org/Model-GGUF:Q8_0", 4),
+                ("dirs/tiny", 4),
+                ("plain/m-Q8_0", 5),
+                ("plain/mmproj-m-F16", 1),
+                ("plain/s-Q4_K_M-00001-of-00002", 5)
+            ]
         );
+        assert_eq!(entries[3].stored_with, ["plain/m-Q8_0", "plain/s-Q4_K_M-00001-of-00002"]);
         assert_eq!(entries[1].format, Format::HfDirectory);
         assert_eq!(entry_for_path(&root.join("plain/m-Q8_0.gguf")).unwrap().bytes, 5);
     }

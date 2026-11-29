@@ -5,9 +5,10 @@
 //!
 //! Spec: specs/stores/lm-studio.md LMS-003 (IMPL, the layout) and LMS-004 (SHOULD, SUG-042): GGUF files exactly three
 //! levels down are listed, as `<publisher>/<model>/<file>`, without taking `<publisher>/<model>` to be a Hugging
-//! Face repository; a projector is a side file, not a model: tenstag reads no model data, so it tells a projector
-//! by its name alone (a name starting with `mmproj`, in any case), as LMS-004 allows; the `general.type` test is for
-//! the programs that read models. Nothing else is listed.
+//! Face repository. LMS-004 says LM Studio treats a file whose `general.type` is not `model` (a projector) as a side
+//! file of the model folder; telling that needs the file read, which tenstag leaves to the programs that read models
+//! (specs/listing.md LST-024), so a projector is listed like any GGUF file, kept together with the folder's other
+//! files (LST-026). Nothing else is listed.
 
 use std::path::Path;
 
@@ -23,12 +24,14 @@ pub(super) fn scan(root: &Path, found: &mut Vec<Entry>) {
     };
     for publisher in dirs(root).into_iter().filter(|p| p.is_dir()) {
         for model in dirs(&publisher).into_iter().filter(|p| p.is_dir()) {
-            let projector = |p: &std::path::PathBuf| {
-                p.file_name().is_some_and(|n| n.to_string_lossy().to_ascii_lowercase().starts_with("mmproj"))
-            };
-            for file in dirs(&model).into_iter().filter(|p| p.is_file() && !projector(p)) {
+            // SPEC tenstag specs/listing.md LST-024 (MUST): a projector is an entry too; LST-026: a model folder's
+            // GGUF entries are kept together.
+            for file in dirs(&model).into_iter().filter(|p| p.is_file()) {
                 let id = relative(root, &file).trim_end_matches(".gguf").to_string();
-                found.extend(gguf_entry(id, &file));
+                if let Some(mut entry) = gguf_entry(id, &file) {
+                    entry.groups = vec![format!("folder:{}", model.display())];
+                    found.push(entry);
+                }
             }
         }
     }
@@ -42,7 +45,7 @@ mod tests {
     use crate::test_dir;
 
     #[test]
-    fn models_are_three_levels_down_and_projectors_are_not_models() {
+    fn models_are_three_levels_down_and_a_projector_is_listed_with_its_folder() {
         let root = test_dir("lm-studio");
         write(&root.join("lmstudio-community/Qwen3-0.6B-GGUF/Qwen3-0.6B-Q8_0.gguf"), b"12");
         write(&root.join("lmstudio-community/Qwen3-0.6B-GGUF/mmproj-Qwen3-0.6B-F16.gguf"), b"1");
@@ -51,6 +54,11 @@ mod tests {
         write(&root.join("a/b/c/deep-Q8_0.gguf"), b"1");
         let entries = scan(&[location(&root, Kind::LmStudio)]);
         let ids: Vec<&str> = entries.iter().map(|e| e.id.as_str()).collect();
-        assert_eq!(ids, ["lmstudio-community/Qwen3-0.6B-GGUF/Qwen3-0.6B-Q8_0"]);
+        let p = "lmstudio-community/Qwen3-0.6B-GGUF";
+        let (big, model, small) =
+            (format!("{p}/MMPROJ-Qwen3-Q8_0"), format!("{p}/Qwen3-0.6B-Q8_0"), format!("{p}/mmproj-Qwen3-0.6B-F16"));
+        assert_eq!(ids, [&big, &model, &small], "a name does not say what a file is (LST-024)");
+        assert_eq!(entries[1].stored_with, [big, small]);
+        assert!(entries.iter().all(|e| e.role.is_none()), "LM Studio keeps no record of what a file is for");
     }
 }

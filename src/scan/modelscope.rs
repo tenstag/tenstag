@@ -20,7 +20,7 @@ use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 
 use super::{Entry, directory_entry, file_name, gguf_entry, list_files};
-use crate::files::GgufName;
+use crate::files::{GgufName, is_gguf_model};
 
 /// The models in the ModelScope cache at `root`.
 ///
@@ -78,13 +78,15 @@ fn folder(repo: &str, at: &str, dir: &Path, seen: &mut HashSet<PathBuf>, found: 
         list_files(dir, dir, &mut files);
         files.sort();
         for file in files.iter().filter(|f| f.ends_with(".gguf")) {
-            let tag = GgufName::parse(file).map(|n| n.tag).unwrap_or_default();
+            // SPEC tenstag specs/listing.md LST-010 (as LST-005), LST-024 (MUST).
+            let tag = GgufName::parse(file).filter(|_| is_gguf_model(file)).map(|n| n.tag).unwrap_or_default();
             let id = if tag.is_empty() {
                 format!("modelscope:{repo}/{file}{at}")
             } else {
                 format!("modelscope:{repo}:{tag}{at}")
             };
             let Some(mut entry) = gguf_entry(id, &dir.join(file)) else { continue };
+            entry.groups = vec![format!("snapshot:{}", dir.display())];
             if found.iter().any(|e| e.id == entry.id) {
                 entry.id = format!("modelscope:{repo}/{file}{at}");
             }

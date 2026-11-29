@@ -35,7 +35,7 @@ For now, add it by git tag:
 
 ```toml
 [dependencies]
-tenstag = { git = "https://github.com/tenstag/tenstag-rust", tag = "v0.10.1" }
+tenstag = { git = "https://github.com/tenstag/tenstag-rust", tag = "v0.12.0" }
 ```
 
 It needs Rust 1.99 or newer, and no system libraries.
@@ -122,6 +122,8 @@ for entry in library.search("qwen3 q8") {                  // every word must ma
 Each `Entry` tells you where the model is (`path`), how it's stored (`format`: a GGUF file, a model directory, a
 safetensors or checkpoint file, a diffusers pipeline, an adapter), its `quant`, its size, which store it came from,
 and, for the Hugging Face cache, its repository and commit. `entry.files()` lists every file that belongs to it.
+A projector (the vision part a model that takes pictures needs) is listed like any other file; `entry.role` says
+what the store's records say a file is for, and `entry.stored_with` what's kept with it (USAGE.md).
 
 tenstag doesn't decide what a model is *for*. A GGUF file could be a chat model, an image tool's quantised UNet, or
 a text encoder (some of which are full language models). Your program decides with its own rule, and from then on

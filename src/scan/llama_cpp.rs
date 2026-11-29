@@ -12,25 +12,39 @@
 use std::collections::HashMap;
 use std::path::Path;
 
-/// For each flat file in `dir` that a manifest names, the id `<owner>/<repo>:<tag>` (SUG-040). The projector
-/// (`mmprojFile`) is a side file, not a model, and gets no id.
-pub(super) fn manifest_names(dir: &Path) -> HashMap<String, String> {
-    let mut names = HashMap::new();
-    let Ok(read) = std::fs::read_dir(dir) else { return names };
-    for e in read.filter_map(|e| e.ok()) {
+/// What the manifests in `dir` name: for each flat model file, the id `<owner>/<repo>:<tag>` (SUG-040) and the
+/// manifest's file name; for each flat projector (`mmprojFile`), the same for every manifest naming it, by manifest
+/// file name (specs/listing.md LST-025).
+pub(super) struct Manifests {
+    pub models: HashMap<String, (String, String)>,
+    pub projectors: HashMap<String, Vec<(String, String)>>,
+}
+
+pub(super) fn manifest_names(dir: &Path) -> Manifests {
+    let mut found = Manifests { models: HashMap::new(), projectors: HashMap::new() };
+    let Ok(read) = std::fs::read_dir(dir) else { return found };
+    let mut files: Vec<_> = read.filter_map(|e| e.ok()).collect();
+    files.sort_by_key(|e| e.file_name());
+    for e in files {
         let file = e.file_name().to_string_lossy().to_string();
         let Some(inner) = file.strip_prefix("manifest=").and_then(|f| f.strip_suffix(".json")) else { continue };
         let parts: Vec<&str> = inner.splitn(3, '=').collect();
         let [owner, repo, tag] = parts[..] else { continue };
         let Ok(text) = std::fs::read_to_string(e.path()) else { continue };
         let Ok(manifest) = serde_json::from_str::<serde_json::Value>(&text) else { continue };
-        let Some(path) = manifest["ggufFile"]["rfilename"].as_str() else { continue };
-        let flat = format!("{owner}_{repo}_{}", path.replace(['/', '\\'], "_"));
-        if dir.join(&flat).is_file() {
-            names.insert(flat, format!("{owner}/{repo}:{tag}"));
+        let flat = |key: &str| {
+            let path = manifest[key]["rfilename"].as_str()?;
+            let flat = format!("{owner}_{repo}_{}", path.replace(['/', '\\'], "_"));
+            dir.join(&flat).is_file().then_some(flat)
+        };
+        let Some(model) = flat("ggufFile") else { continue };
+        let id = format!("{owner}/{repo}:{tag}");
+        found.models.insert(model, (id.clone(), file.clone()));
+        if let Some(projector) = flat("mmprojFile") {
+            found.projectors.entry(projector).or_default().push((id, file.clone()));
         }
     }
-    names
+    found
 }
 
 #[cfg(test)]

@@ -20,7 +20,7 @@
 use std::path::Path;
 
 use super::{Entry, HubOrigin, directory_entry, gguf_entry, list_files, new_entry, single};
-use crate::files::GgufName;
+use crate::files::{GgufName, is_gguf_model};
 
 /// The entries of the repository folder `dir` of repository `repo`.
 pub(super) fn repository(dir: &Path, repo: &str, found: &mut Vec<Entry>) {
@@ -78,9 +78,12 @@ pub(super) fn repository(dir: &Path, repo: &str, found: &mut Vec<Entry>) {
                 found.push(entry);
                 continue;
             }
-            let tag = GgufName::parse(file).map(|n| n.tag).unwrap_or_default();
+            // SPEC tenstag specs/listing.md LST-005, LST-024 (MUST): `<repo>:<QUANT>` only for a file llama.cpp would
+            // choose by that quant (HFC-010); every other GGUF file, a projector among them, by its file.
+            let tag = GgufName::parse(file).filter(|_| is_gguf_model(file)).map(|n| n.tag).unwrap_or_default();
             let id = if tag.is_empty() { format!("{repo}/{file}{at}") } else { format!("{repo}:{tag}{at}") };
             let Some(mut entry) = gguf_entry(id, &snapshot.join(file)) else { continue };
+            entry.groups = vec![format!("snapshot:{}", snapshot.display())];
             // Two files with the same tag (two models in one repository): the second is named by its file.
             if found.iter().any(|e| e.id == entry.id) {
                 entry.id = format!("{repo}/{file}{at}");
