@@ -16,7 +16,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::{Entry, Format, file_name, new_entry};
+use super::{Entry, Format, Role, file_name, new_entry, role_entry};
 use crate::files::GgufName;
 
 /// The models of RamaLama's store folder `store`.
@@ -83,7 +83,8 @@ fn model(transport: &str, name: &str, dir: &Path, found: &mut Vec<Entry>) {
         if files.iter().any(|(f, _)| !folder.join(f).is_file()) {
             continue;
         }
-        let parts: Vec<PathBuf> = files.iter().filter(|(_, model)| *model).map(|(f, _)| folder.join(f)).collect();
+        let parts: Vec<PathBuf> =
+            files.iter().filter(|(_, role)| *role == Part::Model).map(|(f, _)| folder.join(f)).collect();
         let id = format!("{transport}://{name}:{tag}");
         let mut entry = match parts.first() {
             Some(first) => {
@@ -98,28 +99,60 @@ fn model(transport: &str, name: &str, dir: &Path, found: &mut Vec<Entry>) {
             }
         };
         entry.bytes = parts.iter().filter_map(|p| std::fs::metadata(p).ok()).map(|m| m.len()).sum();
+        let has_model = !parts.is_empty();
         if parts.len() > 1 {
             entry.parts = parts;
         }
+        // SPEC tenstag specs/listing.md LST-025 (MUST): the ref's projectors, for a model with a model file.
+        entry.groups = vec![format!("model:{}", entry.id)];
+        let projectors: Vec<Entry> = files
+            .iter()
+            .filter(|(_, role)| has_model && *role == Part::Projector)
+            .enumerate()
+            .map(|(i, (f, _))| role_entry(&entry, Role::Projector, i, folder.join(f)))
+            .collect();
         found.push(entry);
+        found.extend(projectors);
     }
 }
 
-/// A ref file's snapshot and its files, each with whether it is part of the model (a GGUF file).
-fn read_ref(path: &Path) -> Option<(String, Vec<(String, bool)>)> {
+/// What a ref says a file of its snapshot is.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Part {
+    Model,
+    Projector,
+    Other,
+}
+
+/// A ref file's snapshot and its files, each with what it is: part of the model (a GGUF file), its projector, or
+/// another file.
+fn read_ref(path: &Path) -> Option<(String, Vec<(String, Part)>)> {
     let text = std::fs::read_to_string(path).ok()?;
     if path.extension().is_some_and(|e| e == "json") {
         let value: Value = serde_json::from_str(&text).ok()?;
         let files = value["files"]
             .as_array()?
             .iter()
-            .filter_map(|f| Some((f["name"].as_str()?.to_string(), f["type"].as_str() == Some("gguf"))))
+            .filter_map(|f| {
+                let part = match f["type"].as_str() {
+                    Some("gguf") => Part::Model,
+                    Some("mmproj") => Part::Projector,
+                    _ => Part::Other,
+                };
+                Some((f["name"].as_str()?.to_string(), part))
+            })
             .collect();
         return Some((value["hash"].as_str()?.to_string(), files));
     }
     let mut lines = text.lines().map(str::trim).filter(|l| !l.is_empty());
     let snapshot = lines.next()?.to_string();
-    let files = lines.map(|f| (f.to_string(), f.ends_with(".gguf") && !f.starts_with("mmproj"))).collect();
+    // As RamaLama reads its own text refs: a `.gguf` file starting `mmproj` is the projector.
+    let part = |f: &str| match (f.ends_with(".gguf"), f.starts_with("mmproj")) {
+        (true, false) => Part::Model,
+        (true, true) => Part::Projector,
+        _ => Part::Other,
+    };
+    let files = lines.map(|f| (f.to_string(), part(f))).collect();
     Some((snapshot, files))
 }
 
@@ -157,10 +190,12 @@ mod tests {
             found,
             [
                 ("huggingface://Qwen/Qwen3-0.6B-GGUF:latest", "Q8_0", 3),
+                ("huggingface://Qwen/Qwen3-0.6B-GGUF:latest/projector", "F16", 1),
                 ("huggingface://Qwen/Qwen3-0.6B-GGUF:old", "Q8_0", 3),
+                ("huggingface://Qwen/Qwen3-0.6B-GGUF:old/projector", "F16", 1),
                 ("ollama://smollm:latest", "", 2),
             ],
-            "the partial model is not listed; the projector is not the model"
+            "the partial model is not listed; the projector is its own entry, named by the ref (LST-025)"
         );
     }
 }

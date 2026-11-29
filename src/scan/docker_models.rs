@@ -18,7 +18,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::{Entry, Format, new_entry};
+use super::{Entry, Format, Role, new_entry, role_entry};
 
 /// The media types of a GGUF layer (DMR-004).
 const GGUF_LAYERS: [&str; 2] = ["application/vnd.docker.ai.gguf.v3", "application/vnd.cncf.model.weight.v1.gguf"];
@@ -67,7 +67,17 @@ pub(super) fn scan(root: &Path, found: &mut Vec<Entry>) {
             if parts.len() > 1 {
                 entry.parts = parts.clone();
             }
+            // SPEC tenstag specs/listing.md LST-025 (MUST): the projector layer of a model with GGUF layers.
+            let projectors: Vec<PathBuf> = layers
+                .iter()
+                .filter(|(t, _)| !parts.is_empty() && *t == "application/vnd.docker.ai.mmproj")
+                .filter_map(|(_, p)| p.clone())
+                .collect();
+            entry.groups = vec![format!("model:{tag}")];
+            let roles: Vec<Entry> =
+                projectors.into_iter().enumerate().map(|(i, p)| role_entry(&entry, Role::Projector, i, p)).collect();
             found.push(entry);
+            found.extend(roles);
         }
     }
 }

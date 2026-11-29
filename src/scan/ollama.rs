@@ -24,7 +24,7 @@ use std::path::{Path, PathBuf};
 
 use serde_json::Value;
 
-use super::{Entry, Format, new_entry};
+use super::{Entry, Format, Role, new_entry, role_entry};
 
 /// The public host, as the legacy tree writes it; manifests-v2 writes it `ollama.com` (OLM-002, OLM-003).
 const PUBLIC: &str = "registry.ollama.ai";
@@ -33,6 +33,7 @@ const PUBLIC: &str = "registry.ollama.ai";
 const LIST: &str = "application/vnd.ollama.manifest.list.v2+json";
 const MODEL: &str = "application/vnd.ollama.image.model";
 const TENSOR: &str = "application/vnd.ollama.image.tensor";
+const PROJECTOR: &str = "application/vnd.ollama.image.projector";
 
 /// The models of the Ollama store at `root`.
 pub(super) fn scan(root: &Path, found: &mut Vec<Entry>) {
@@ -117,8 +118,12 @@ fn is_gguf(path: &Path) -> bool {
     std::fs::File::open(path).and_then(|mut f| f.read_exact(&mut magic)).is_ok() && &magic == b"GGUF"
 }
 
-/// The entry of one manifest (OLM-006, OLM-007, SUG-041).
-fn entry(root: &Path, name: &str, manifest: &Value) -> Option<Entry> {
+/// The entry of one manifest (OLM-006, OLM-007, SUG-041), and of its projectors (specs/listing.md LST-025).
+fn entry(root: &Path, name: &str, manifest: &Value) -> Vec<Entry> {
+    entries(root, name, manifest).unwrap_or_default()
+}
+
+fn entries(root: &Path, name: &str, manifest: &Value) -> Option<Vec<Entry>> {
     let layers = manifest["layers"].as_array()?;
     let config = manifest["config"]["digest"].as_str().and_then(|d| blob(root, d)).and_then(|p| read_json(&p));
     let config = config.unwrap_or(Value::Null);
@@ -146,7 +151,17 @@ fn entry(root: &Path, name: &str, manifest: &Value) -> Option<Entry> {
         if parts.len() > 1 {
             entry.parts = parts.into_iter().map(|(p, _)| p).collect();
         }
-        Some(entry)
+        // SPEC tenstag specs/listing.md LST-025 (MUST): each projector layer whose blob is present and is GGUF, kept
+        // together with the model (LST-026).
+        entry.groups = vec![format!("model:{name}")];
+        let projectors = layers
+            .iter()
+            .filter(|l| l["mediaType"] == PROJECTOR)
+            .filter_map(|l| blob(root, l["digest"].as_str()?))
+            .filter(|p| is_gguf(p));
+        let projectors: Vec<Entry> =
+            projectors.enumerate().map(|(i, p)| role_entry(&entry, Role::Projector, i, p)).collect();
+        Some(std::iter::once(entry).chain(projectors).collect())
     } else {
         // SPEC tenstag specs/listing.md LST-008 (MUST): the tensor layers whose blobs are present; a missing one
         // counts nothing.
@@ -161,7 +176,7 @@ fn entry(root: &Path, name: &str, manifest: &Value) -> Option<Entry> {
         entry.bytes = tensors;
         entry.quant = quant;
         entry.note = format!("an Ollama {format} model, not a GGUF file");
-        Some(entry)
+        Some(vec![entry])
     }
 }
 

@@ -15,7 +15,7 @@
 
 use std::path::{Path, PathBuf};
 
-use super::{Entry, Format, file_name, new_entry, relative};
+use super::{Entry, Format, Role, file_name, new_entry, relative, role_entry};
 use crate::files::GgufName;
 
 /// The models of Jan's data folder `data`, `model.yml` files looked for `depth` parts below `llamacpp/models/`.
@@ -45,7 +45,7 @@ fn walk(
         return;
     }
     if let Ok(text) = std::fs::read_to_string(dir.join("model.yml")) {
-        found.extend(model(data, &relative(models, dir), &text));
+        found.extend(model(data, dir, &relative(models, dir), &text));
         return;
     }
     let Ok(read) = std::fs::read_dir(dir) else { return };
@@ -57,14 +57,28 @@ fn walk(
 }
 
 /// The entry of the model `id` whose `model.yml` is `text`, when its GGUF file is there.
-fn model(data: &Path, id: &str, text: &str) -> Option<Entry> {
-    let file = PathBuf::from(yaml_scalar(text, "model_path")?);
-    let path = if file.is_absolute() { file } else { data.join(file) };
-    let bytes = std::fs::metadata(&path).ok().filter(|m| m.is_file())?.len();
+fn model(data: &Path, dir: &Path, id: &str, text: &str) -> Vec<Entry> {
+    let at = |file: String| {
+        let file = PathBuf::from(file);
+        if file.is_absolute() { file } else { data.join(file) }
+    };
+    let Some(path) = yaml_scalar(text, "model_path").map(at) else { return Vec::new() };
+    let Some(bytes) = std::fs::metadata(&path).ok().filter(|m| m.is_file()).map(|m| m.len()) else { return Vec::new() };
     let mut entry = new_entry(format!("jan:{id}"), path, Format::Gguf);
     entry.quant = GgufName::parse(&format!("{id}.gguf")).map(|n| n.tag).unwrap_or_default();
     entry.bytes = bytes;
-    Some(entry)
+    entry.groups = vec![format!("model:{id}")];
+    // SPEC tenstag specs/listing.md LST-025 (MUST): `mmproj_path`, read as `model_path` is, a projector; `mtp.gguf`,
+    // a draft model.
+    let mut found = Vec::new();
+    if let Some(projector) = yaml_scalar(text, "mmproj_path").map(at).filter(|p| p.is_file()) {
+        found.push(role_entry(&entry, Role::Projector, 0, projector));
+    }
+    if dir.join("mtp.gguf").is_file() {
+        found.push(role_entry(&entry, Role::Draft, 0, dir.join("mtp.gguf")));
+    }
+    found.insert(0, entry);
+    found
 }
 
 /// The value of the top-level key `key` of a YAML mapping, when it is a plain or quoted scalar on the key's line.

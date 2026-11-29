@@ -11,8 +11,10 @@ break a program takes a new minor version (0.2 -> 0.3), so a program pinned to a
   image and video models (diffusers pipelines, single checkpoint and LoRA files). It reads the layouts of stores that hide their models behind
   their own names (hashed blobs, manifests); a folder of plain files, such as an image tool's models folder, is
   listed file by file, and what its subfolders mean is left to the program using it.
-- It **does not say what kind of model** a file is (a language model, an image model, a text encoder). It gives
-  facts: the format, the path, the id, the location. The program decides, and may record its decision as a tag.
+- It **does not say what kind of model** a file is (a language model, an image model, a text encoder, a model's
+  projector), and never will: not from naming conventions, not by reading the file, not by guessing between two
+  matches. It gives facts: the format, the path, the id, the location, what the store's own records say (`role`),
+  what the store keeps together (`stored_with`). The program decides, and may record its decision as a tag.
 - It keeps a **cache of what programs worked out** about models, as tags, which programs set, remove and find
   models by. Tags belong to a model's *identity*, a fingerprint of its contents, so a model moved, renamed or copied
   keeps them.
@@ -54,6 +56,7 @@ library.entries()                    every model found (scanned once; library.re
 library.resolve(name)                -> Entry               (names, below)
 library.cached(&hub_ref)             -> Option<Entry>       the Hugging Face cache's choice for a repository name
 library.search(words)                -> Vec<Entry>          every word in the id, file name or tags
+library.stored_with(&entry)          -> Vec<Entry>          the entries its store keeps together with it (below)
 
 library.identity(&entry)             -> Identity            tfp1:<64 hex>, the model's fingerprint (tags, below)
 library.tags(&entry)                 -> Tags                every owner's: .value(key) .has(key) .value_set(key) are
@@ -83,7 +86,7 @@ entry.files()                        every file of the model, from names and lis
 An `Entry` has: `id` (unique among the entries), `path` (what a reader opens: a model file, the first part of a split
 one, or a model directory), `format`, `quant` (a quant tag, or empty), `bytes`, `location`, `hub`
 (repository, commit, refs, file, for the Hugging Face cache), `parts` (a split GGUF model whose parts have no part
-names: Ollama's blobs) and `note` (what an `Other` model is).
+names: Ollama's blobs), `note` (what an `Other` model is), `role` and `stored_with` (below).
 
 `format` is how the model is stored. More may be added in a minor version, so a `match` on it needs a `_` arm:
 
@@ -105,6 +108,41 @@ tell, and tenstag never does.
 A program that works with some models only says so once with its own rule, so that a name or a search does not also
 match the rest: `library.only(|e| matches!(e.format, Format::Gguf | Format::HfDirectory))`, or a rule on the
 folder (`e.location`, `e.path`), or one on what it tagged.
+
+### Projectors, draft models and what is stored together
+
+tenstag doesn't decide what a file is from its name. A projector (`mmproj-….gguf`, the vision part a model that takes
+pictures needs), a draft model for speculative decoding, and an importance matrix are GGUF files like any other, and
+each is an entry. Two fields say what tenstag knows without reading them:
+
+- `role`: what the store's own records say the file is for, `Some(Role::Projector)` or `Some(Role::Draft)`, and
+  `None` when they say nothing. Ollama, Docker Model Runner, RamaLama, Jan and llama.cpp's manifests name a model's
+  projector; such an entry is named `<model id>/projector`. The Hugging Face cache, LM Studio and your own folders
+  keep no such record, so there `role` is `None`, whatever the file is called.
+- `stored_with`: the ids of the entries its store keeps together with it: the GGUF files of one folder or snapshot,
+  or a model and the projector its store names. `library.stored_with(&entry)` gives the entries. It says where files
+  are, not that they fit.
+
+What a file really is, your program works out by reading it, keeps as a tag, and uses in its `only` rule, so that a
+name like "gemma3" means the model and not its projector:
+
+```no_run
+use std::collections::HashSet;
+let mut library = tenstag::Library::open_as("com.example.myapp", 1)?;
+for entry in library.entries().to_vec() {
+    if !library.tags(&entry)?.has("type") {
+        let kind = "mmproj"; // the program's own reading of the file (a GGUF header's general.type)
+        library.tag(&entry, &format!("type={kind}"))?;
+    }
+}
+let projectors: HashSet<String> = library.tagged("type=mmproj")?.into_iter().map(|e| e.id).collect();
+library.only(move |e| !projectors.contains(&e.id));
+let model = library.resolve("gemma3")?;
+# Ok::<(), tenstag::Error>(())
+```
+
+A projector stored apart from its model, or in another store, is found the same way: among the entries, by what the
+program tagged.
 
 Errors (`tenstag::Error`): `Io`, `Config` (the configuration file), `NotFound`, `Ambiguous` (a search matching
 more than one model, with the candidates), `Tag` (a tag or key that is not one, or a model that cannot be tagged).

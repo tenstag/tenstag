@@ -1,6 +1,6 @@
 [package]
 name = "tenstag"
-version = "0.10.1"
+version = "0.12.0"
 edition = "2024"
 rust-version = "1.99"
 description = "Finds language and image models on disk, wherever programs keep them, and tags them by their contents."

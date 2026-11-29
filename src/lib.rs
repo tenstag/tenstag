@@ -62,13 +62,18 @@ pub use error::{Error, Result};
 pub use fingerprint::{Identity, fingerprint_file};
 pub use locations::{DEFAULT_DEPTH, DEFAULT_MIN_SIZE, Kind, Location, Locations, Source};
 pub use names::{HubRef, Library};
-pub use scan::{Entry, Format, HubOrigin};
+pub use scan::{Entry, Format, HubOrigin, Role};
 pub use tags::{OwnerTags, Tags, is_owner, parse_tag, value_set};
 
 /// README.md's examples, compiled as doc tests so that they stay true.
 #[cfg(doctest)]
 #[doc = include_str!("../README.md")]
 pub struct ReadmeExamples;
+
+/// USAGE.md's examples, compiled as doc tests too.
+#[cfg(doctest)]
+#[doc = include_str!("../USAGE.md")]
+pub struct UsageExamples;
 
 /// A new, empty directory for one test, under the system's temporary directory.
 #[cfg(test)]

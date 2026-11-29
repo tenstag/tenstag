@@ -123,6 +123,12 @@ fn listing_and_names_cases() {
                 if !e.note.is_empty() {
                     v["note"] = e.note.clone().into();
                 }
+                if let Some(role) = e.role {
+                    v["role"] = role.as_str().into();
+                }
+                if !e.stored_with.is_empty() {
+                    v["stored_with"] = e.stored_with.clone().into();
+                }
                 v
             })
             .collect();
