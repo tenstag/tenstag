@@ -133,7 +133,7 @@ mod tests {
         write(&m.join("unsloth/gemma-3-1b/model.gguf.tmp"), b"1");
         write(&data.join("elsewhere/mine.gguf"), b"12345");
         let mine = data.join("elsewhere/mine.gguf");
-        write(&m.join("imported/mine/model.yml"), format!("model_path: \"{}\"\n", mine.display()).as_bytes());
+        write(&m.join("imported/mine/model.yml"), format!("model_path: \"{}\"\n", crate::test_text(&mine)).as_bytes());
 
         let entries = scan(&[location(&data, Kind::Jan)]);
         let found: Vec<(&str, &str, u64)> =

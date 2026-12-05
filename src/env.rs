@@ -97,9 +97,7 @@ mod tests {
 
     #[test]
     fn variables_and_home_are_expanded_as_python_expands_them() {
-        let env = Environment::from_map(
-            [("HOME", "/h"), ("A", "/a"), ("B_2", "b")].iter().map(|(k, v)| (k.to_string(), v.to_string())).collect(),
-        );
+        let env = crate::test_env([("HOME", "/h"), ("A", "/a"), ("B_2", "b")]);
         assert_eq!(env.expand_all("$A/x/${B_2}"), PathBuf::from("/a/x/b"));
         assert_eq!(env.expand_all("~/c/$UNSET/${NONE}/$"), PathBuf::from("/h/c/$UNSET/${NONE}/$"));
         assert_eq!(env.expand_all("${A"), PathBuf::from("${A"));

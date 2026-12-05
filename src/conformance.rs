@@ -17,9 +17,10 @@ use crate::config_write::kind_name;
 use crate::locations::Location;
 use crate::{Environment, Error, Format, HubRef, Kind, Library, Locations};
 
-/// `{root}` in `text` made the case's folder.
+/// `{root}` in `text` made the case's folder, as `crate::test_text` writes it (so that it may go in JSON, YAML and TOML
+/// as it is, on Windows too).
 fn at(text: &str, root: &Path) -> String {
-    text.replace("{root}", &root.to_string_lossy())
+    text.replace("{root}", &crate::test_text(root))
 }
 
 /// Builds a case's `files` under `root`. Returns false when a file needs what this system lacks (a link off Unix).
@@ -178,7 +179,7 @@ fn configuration_cases() {
         }
         let env: HashMap<String, String> =
             case["env"].as_object().unwrap().iter().map(|(k, v)| (k.clone(), at(v.as_str().unwrap(), &root))).collect();
-        let result = Locations::load_from(Environment::from_map(env));
+        let result = Locations::load_from(crate::test_env(env));
         if case["error"].as_bool() == Some(true) {
             assert!(matches!(result, Err(Error::Config { .. })), "{why}: {result:?}");
             continue;
@@ -190,7 +191,7 @@ fn configuration_cases() {
             .zip(case["read"].as_array().unwrap().iter().chain(std::iter::repeat(&Value::Null)))
             .map(|(l, want)| {
                 let mut v =
-                    serde_json::json!({"path": l.path.to_string_lossy(), "kind": kind_name(l.kind), "depth": l.depth});
+                    serde_json::json!({"path": crate::test_text(&l.path), "kind": kind_name(l.kind), "depth": l.depth});
                 if want.get("min_size").is_some() {
                     v["min_size"] = l.min_size.into();
                 }
@@ -262,7 +263,7 @@ fn config_writing_cases() {
             continue;
         }
         let root = std::fs::canonicalize(crate::test_dir(&format!("conformance-config-writing-{i}"))).unwrap();
-        let toml_root = root.to_string_lossy().replace('\\', "\\\\").replace('"', "\\\"");
+        let toml_root = crate::test_text(&root).replace('\\', "\\\\").replace('"', "\\\"");
         let text = |v: &Value| v.as_str().map(|t| t.replace("{root}", &toml_root));
         let file = root.join(case["file"].as_str().unwrap());
         if let Some(before) = text(&case["before"]) {
@@ -271,7 +272,7 @@ fn config_writing_cases() {
         }
         let env: HashMap<String, String> =
             case["env"].as_object().unwrap().iter().map(|(k, v)| (k.clone(), at(v.as_str().unwrap(), &root))).collect();
-        let env = Environment::from_map(env);
+        let env = crate::test_env(env);
         let change: Value = serde_json::from_str(&at(&case["change"].to_string(), &root)).unwrap();
         let result = if let Some(a) = change.get("add") {
             let kind = match a["kind"].as_str().unwrap_or("directory") {

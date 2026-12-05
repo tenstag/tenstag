@@ -342,18 +342,16 @@ pub(crate) fn kind_name(kind: Kind) -> &'static str {
 
 #[cfg(test)]
 mod tests {
-    use crate::{AddedToConfig, Environment, Location, Locations, Source};
-    use std::collections::HashMap;
+    use crate::{AddedToConfig, Location, Locations, Source};
 
     #[test]
     fn a_program_adds_and_removes_a_folder_and_turns_the_defaults_off() {
-        let root = std::fs::canonicalize(crate::test_dir("config-write-api")).unwrap();
-        let s = |p: &str| root.join(p).to_string_lossy().to_string();
-        let env = Environment::from_map(HashMap::from([
-            ("HOME".to_string(), s("home")),
-            ("XDG_CONFIG_HOME".to_string(), s("conf")),
-            ("TENSTAG_CACHE_DIR".to_string(), s("cache")),
-        ]));
+        let root = std::path::PathBuf::from(crate::test_text(
+            &std::fs::canonicalize(crate::test_dir("config-write-api")).unwrap(),
+        ));
+        let s = |p: &str| crate::test_text(&root.join(p));
+        let env =
+            crate::test_env([("HOME", s("home")), ("XDG_CONFIG_HOME", s("conf")), ("TENSTAG_CACHE_DIR", s("cache"))]);
         let locations = Locations::load_from(env.clone()).unwrap();
         assert_eq!(locations.config_file, None);
         assert_eq!(locations.config_path(), root.join("conf/tenstag/config.toml"));
@@ -367,7 +365,8 @@ mod tests {
             panic!("not added")
         };
         assert_eq!(added.added.as_ref().map(String::len), Some(20));
-        let again = locations.add_to_config(&Location::folder(format!("{}/", models.display())), None).unwrap();
+        let again =
+            locations.add_to_config(&Location::folder(format!("{}/", crate::test_text(&models))), None).unwrap();
         assert!(matches!(again, AddedToConfig::AlreadyListed(l) if l.added_by.as_deref() == Some("goldnode/tensrun")));
         assert!(locations.set_defaults(false).unwrap());
         assert!(!locations.set_defaults(false).unwrap());

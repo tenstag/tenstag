@@ -23,7 +23,7 @@ What it does:
 - **Doesn't touch your models or the network.** It downloads nothing, changes no model, and only writes to its own
   cache folder (and the config file, if your program asks it to).
 
-If you're new to it, the [introduction](https://github.com/tenstag/tenstag/blob/main/INTRODUCTION.md) in the specification
+If you're new to it, the [introduction](https://github.com/tenstag/tenstag-spec/blob/main/INTRODUCTION.md) in the specification
 repository walks through a couple of example programs and how one config file can serve all of them.
 
 It's a spare-time project, and it's still 0.x, so expect the odd rough edge and the occasional breaking change
@@ -31,11 +31,9 @@ It's a spare-time project, and it's still 0.x, so expect the odd rough edge and 
 
 ## Adding it
 
-For now, add it by git tag:
-
 ```toml
 [dependencies]
-tenstag = { git = "https://github.com/tenstag/tenstag-rust", tag = "v0.12.0" }
+tenstag = "0.12"
 ```
 
 It needs Rust 1.99 or newer, and no system libraries.
@@ -102,7 +100,7 @@ program's **GitHub repository** in lower case (`example/myapp`). Owner names use
 
 Owners are a convention, not a lock. Nothing checks the name, and the tag files are plain JSON that any program
 can change, so treat other programs' tags as untrusted input and work out again anything that looks wrong. The
-format is written down in the tenstag specification (tenstag/tenstag), so programs in any language can use it.
+format is written down in the tenstag specification (tenstag/tenstag-spec), so programs in any language can use it.
 
 ## Listing and searching
 
@@ -213,8 +211,8 @@ let mut library = Library::new(locations);
 - [COMMENTING.md](COMMENTING.md): how the code is commented, if you want to read or change it. `make check` runs
   the formatting, lint, documentation and test checks.
 
-How tenstag reads each store, the fingerprint and the tag files all follow the [tenstag specification](https://github.com/tenstag/tenstag)
-(tenstag/tenstag), including a written description of each store's layout. `spec-pin.toml` says which version, and
+How tenstag reads each store, the fingerprint and the tag files all follow the [tenstag specification](https://github.com/tenstag/tenstag-spec)
+(tenstag/tenstag-spec), including a written description of each store's layout. `spec-pin.toml` says which version, and
 the code notes which rule it's following as it goes.
 
 (Up to 0.5.0 it was called tensfiler, and downloaded models too.)

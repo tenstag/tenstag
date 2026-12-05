@@ -842,10 +842,9 @@ pub(crate) fn utc_text(seconds: i64) -> String {
 mod tests {
     use super::*;
     use crate::test_dir;
-    use std::collections::HashMap;
 
     fn env(pairs: &[(&str, &str)]) -> Environment {
-        Environment::from_map(pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect::<HashMap<_, _>>())
+        crate::test_env(pairs.iter().copied())
     }
 
     /// The Hugging Face cache: the first default location.
@@ -875,10 +874,17 @@ mod tests {
         let config = dir.join("config.toml");
         std::fs::write(&config, "[[location]]\npath = \"/data\"\n[[location]]\npath = \"/o\"\nkind = \"ollama\"\n[names]\nq = \"Qwen/Qwen3-0.6B-GGUF:Q8_0\"\n").unwrap();
         let cfg = config.to_str().unwrap();
-        let l =
-            Locations::load_from(env(&[("HOME", "/h"), ("TENSTAG_CONFIG", cfg), ("TENSTAG_PATH", "/p1:/p2")])).unwrap();
-        let paths: Vec<_> = l.read.iter().map(|l| l.path.to_str().unwrap()).collect();
-        assert_eq!(&paths[..5], ["/data", "/o", "/p1", "/p2", "/h/.cache/huggingface/hub"]);
+        // As the system separates PATH (CFG: `:`, or `;` on Windows).
+        let list = std::env::join_paths(["/p1", "/p2"]).unwrap();
+        let l = Locations::load_from(env(&[
+            ("HOME", "/h"),
+            ("TENSTAG_CONFIG", cfg),
+            ("TENSTAG_PATH", list.to_str().unwrap()),
+        ]))
+        .unwrap();
+        let paths: Vec<&Path> = l.read.iter().map(|l| l.path.as_path()).collect();
+        let want = ["/data", "/o", "/p1", "/p2", "/h/.cache/huggingface/hub"].map(Path::new);
+        assert_eq!(&paths[..5], want);
         assert_eq!(l.read[1].kind, Kind::Ollama);
         assert_eq!(l.names["q"], "Qwen/Qwen3-0.6B-GGUF:Q8_0");
         if cfg!(target_os = "linux") {
@@ -984,11 +990,9 @@ mod tests {
 mod store_tests {
     use super::*;
     use crate::test_dir;
-    use std::collections::HashMap;
 
     fn load(pairs: &[(&str, &str)]) -> Locations {
-        let vars: HashMap<String, String> = pairs.iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
-        Locations::load_from(Environment::from_map(vars)).unwrap()
+        Locations::load_from(crate::test_env(pairs.iter().copied())).unwrap()
     }
 
     fn place(l: &Locations, kind: Kind, what: &str) -> Option<(PathBuf, String)> {

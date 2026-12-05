@@ -1,0 +1,42 @@
+# The check for each push and each pull request: `make check` (formatting, clippy, the docs and the tests) on Linux
+# and macOS, and the tests on Windows (which has no make): every location tenstag knows differs by system.
+#
+# The compiler is the one rust-toolchain.toml names, installed by rustup, which the runners have.
+name: check
+on:
+  push:
+  pull_request:
+permissions:
+  contents: read
+concurrency:
+  group: check-${{ github.ref }}
+  cancel-in-progress: true
+jobs:
+  check:
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    runs-on: ${{ matrix.os }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: the toolchain of rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          rustc --version
+      - name: make check
+        run: make check
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v4
+      - name: the toolchain of rust-toolchain.toml
+        run: |
+          rustup toolchain install
+          rustc --version
+      - name: clippy and the tests
+        run: |
+          cargo clippy --all-targets -- -D warnings
+          cargo test

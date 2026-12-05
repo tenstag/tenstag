@@ -206,7 +206,7 @@ read once, and a model moved on the same file system is not read again. `search`
 identity is already cached, so it never reads models; `tagged` and `tagged_with` identify only the models whose size
 matches a tagged one.
 
-The tag files and the cache are plain JSON, specified in tenstag/tenstag (specs/tag-store.md,
+The tag files and the cache are plain JSON, specified in tenstag/tenstag-spec (specs/tag-store.md,
 specs/fingerprint-cache.md) so that programs in other languages share them. Each identity with tags has one file;
 writes are locked, and a file written by a later format is never changed. `clean_tags` never deletes tags: a model
 not found may be on a drive that is not mounted.
@@ -288,7 +288,7 @@ variables above.
 
 ## Specifications
 
-Everything follows the tenstag specification (tenstag/tenstag) at the commit in `spec-pin.toml`: the store layouts
+Everything follows the tenstag specification (tenstag/tenstag-spec) in the release `spec-pin.toml` names: the store layouts
 (its specs/stores/), the configuration, the built-in locations, the listings, the names, the fingerprint, tags, tag
 files and fingerprint cache. The code cites each rule it follows (`SPEC tenstag specs/<document>.md <rule>`);
 `make spec` checks that every cited rule exists at that commit, and the tests run the specification's test
@@ -306,6 +306,6 @@ vectors.
 
 ## Requests and problems
 
-Open an issue on the tenstag-rust repository, one per request or problem, saying what you expected, what happened, and
+Open an issue on the tenstag repository, one per request or problem, saying what you expected, what happened, and
 how to see it. Label it `request` for a change you would like, or `problem` for something that does not work as this
 document says.

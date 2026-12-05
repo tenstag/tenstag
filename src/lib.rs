@@ -75,6 +75,28 @@ pub struct ReadmeExamples;
 #[doc = include_str!("../USAGE.md")]
 pub struct UsageExamples;
 
+/// `path` as the tests write it into JSON, YAML, TOML and the environment: on Windows without the `\\?\` prefix
+/// `canonicalize` gives, and with `/` for `\`, which Windows takes as a separator and those formats take without escapes.
+#[cfg(test)]
+pub(crate) fn test_text(path: &std::path::Path) -> String {
+    let text = fingerprint::path_text(path);
+    if cfg!(windows) { text.replace('\\', "/") } else { text }
+}
+
+/// The environment of a test: `pairs`, and on Windows `HOME`'s value as `USERPROFILE` too, the home directory there
+/// (`Environment::home`), unless the test gives that itself.
+#[cfg(test)]
+pub(crate) fn test_env<K: ToString, V: ToString>(pairs: impl IntoIterator<Item = (K, V)>) -> Environment {
+    let mut vars: std::collections::HashMap<String, String> =
+        pairs.into_iter().map(|(k, v)| (k.to_string(), v.to_string())).collect();
+    if cfg!(windows)
+        && let Some(home) = vars.get("HOME").cloned()
+    {
+        vars.entry("USERPROFILE".to_string()).or_insert(home);
+    }
+    Environment::from_map(vars)
+}
+
 /// A new, empty directory for one test, under the system's temporary directory.
 #[cfg(test)]
 pub(crate) fn test_dir(name: &str) -> std::path::PathBuf {
